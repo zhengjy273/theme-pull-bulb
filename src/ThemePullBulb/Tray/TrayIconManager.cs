@@ -32,7 +32,6 @@ public sealed class TrayIconManager : IDisposable
     private readonly WinForms.ToolStripMenuItem _resetPositionItem;
     private readonly WinForms.ToolStripMenuItem _openSettingsItem;
     private readonly WinForms.ToolStripMenuItem _exitItem;
-    private readonly WinForms.Timer _singleClickTimer;
     private readonly HiddenMenuHostWindow _menuHostWindow;
 
     private readonly DrawingIcon _litIcon;
@@ -117,21 +116,13 @@ public sealed class TrayIconManager : IDisposable
         _contextMenu.Items.Add(_openSettingsItem);
         _contextMenu.Items.Add(_exitItem);
 
-        int clickDelayMs = Math.Clamp(WinForms.SystemInformation.DoubleClickTime, 250, 420);
-        _singleClickTimer = new WinForms.Timer
-        {
-            Interval = clickDelayMs
-        };
-        _singleClickTimer.Tick += OnSingleClickTimerTick;
-
         _notifyIcon = new WinForms.NotifyIcon
         {
             Icon = _litIcon,
-            Text = TruncateTooltip("Theme Pull Bulb - 亮色模式 (单击切换 / 双击设置)"),
+            Text = TruncateTooltip("Theme Pull Bulb - 亮色模式 (双击设置 / 右键菜单)"),
             ContextMenuStrip = _contextMenu,
             Visible = true
         };
-        _notifyIcon.MouseClick += OnNotifyIconMouseClick;
         _notifyIcon.MouseDoubleClick += OnNotifyIconMouseDoubleClick;
 
         IsIconRegistered = VerifyTrayIconRegistration();
@@ -157,7 +148,7 @@ public sealed class TrayIconManager : IDisposable
             _notifyIcon.Icon = isBulbLit ? _litIcon : _unlitIcon;
 
             string modeLabel = currentTheme == ThemeMode.Light ? "亮色模式" : "暗色模式";
-            _notifyIcon.Text = TruncateTooltip($"Theme Pull Bulb - {modeLabel} (单击切换 / 双击设置)");
+            _notifyIcon.Text = TruncateTooltip($"Theme Pull Bulb - {modeLabel} (双击设置 / 右键菜单)");
 
             _toggleThemeItem.Text = currentTheme == ThemeMode.Light
                 ? "切换到暗色模式"
@@ -244,11 +235,6 @@ public sealed class TrayIconManager : IDisposable
 
         _disposed = true;
 
-        _singleClickTimer.Stop();
-        _singleClickTimer.Tick -= OnSingleClickTimerTick;
-        _singleClickTimer.Dispose();
-
-        _notifyIcon.MouseClick -= OnNotifyIconMouseClick;
         _notifyIcon.MouseDoubleClick -= OnNotifyIconMouseDoubleClick;
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
@@ -333,19 +319,6 @@ public sealed class TrayIconManager : IDisposable
         }
     }
 
-    private void OnNotifyIconMouseClick(object? sender, WinForms.MouseEventArgs e)
-    {
-        if (_disposed || e.Button != WinForms.MouseButtons.Left)
-        {
-            return;
-        }
-
-        if (!_singleClickTimer.Enabled)
-        {
-            _singleClickTimer.Start();
-        }
-    }
-
     private void OnNotifyIconMouseDoubleClick(object? sender, WinForms.MouseEventArgs e)
     {
         if (_disposed || e.Button != WinForms.MouseButtons.Left)
@@ -353,17 +326,7 @@ public sealed class TrayIconManager : IDisposable
             return;
         }
 
-        _singleClickTimer.Stop();
         OpenSettingsRequested?.Invoke();
-    }
-
-    private void OnSingleClickTimerTick(object? sender, EventArgs e)
-    {
-        _singleClickTimer.Stop();
-        if (!_disposed)
-        {
-            ToggleThemeRequested?.Invoke();
-        }
     }
 
     private void OnAlwaysOnTopCheckedChanged(object? sender, EventArgs e)
