@@ -1,0 +1,36 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{35077250-9F16-451B-87ED-0316A6EF3202}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ThemePullBulb", "src\ThemePullBulb\ThemePullBulb.csproj", "{3E1C5687-23B5-400C-AB80-1F2F92A11E53}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{B53B73A1-6F28-4F56-B909-6E8BBE156D10}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ThemePullBulb.Tests", "tests\ThemePullBulb.Tests\ThemePullBulb.Tests.csproj", "{55E1F648-4B45-439F-9261-81E15E603615}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{3E1C5687-23B5-400C-AB80-1F2F92A11E53}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3E1C5687-23B5-400C-AB80-1F2F92A11E53}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3E1C5687-23B5-400C-AB80-1F2F92A11E53}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3E1C5687-23B5-400C-AB80-1F2F92A11E53}.Release|Any CPU.Build.0 = Release|Any CPU
+		{55E1F648-4B45-439F-9261-81E15E603615}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{55E1F648-4B45-439F-9261-81E15E603615}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{55E1F648-4B45-439F-9261-81E15E603615}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{55E1F648-4B45-439F-9261-81E15E603615}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{3E1C5687-23B5-400C-AB80-1F2F92A11E53} = {35077250-9F16-451B-87ED-0316A6EF3202}
+		{55E1F648-4B45-439F-9261-81E15E603615} = {B53B73A1-6F28-4F56-B909-6E8BBE156D10}
+	EndGlobalSection
+EndGlobal
