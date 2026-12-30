@@ -51,6 +51,9 @@ dotnet run --project src/ThemePullBulb/ThemePullBulb.csproj
 
 # 运行单元测试（xUnit v3）
 dotnet run --project tests/ThemePullBulb.Tests/ThemePullBulb.Tests.csproj
+
+# 发布绿色便携运行版（保留同目录 config.json 与 assets/）
+dotnet publish src/ThemePullBulb/ThemePullBulb.csproj -c Release -r win-x64 --no-self-contained -o dist/ThemePullBulb
 ```
 
 ## 设计文档导航
@@ -62,3 +65,7 @@ dotnet run --project tests/ThemePullBulb.Tests/ThemePullBulb.Tests.csproj
   - [ADR 0002 — 使用修饰键与右键拖动重定位并自动吸顶](docs/adr/0002-modifier-and-right-drag-for-repositioning.md)
   - [ADR 0003 — 桌面驻留层与全屏自动暂隐机制](docs/adr/0003-desktop-layer-and-fullscreen-suppression.md)
   - [ADR 0004 — 便携式配置与外置素材热替换方案](docs/adr/0004-portable-config-and-external-asset-hotswap.md)
+
+## 开源协议
+
+本项目基于 [LICENSE](LICENSE)（MIT）开源。

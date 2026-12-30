@@ -41,3 +41,6 @@ project.fragment.lock.json
 
 # Superpowers & local scratch
 .superpowers/
+
+# Local runtime config
+config.json
