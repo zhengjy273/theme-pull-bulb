@@ -33,10 +33,15 @@ public sealed class WindowLayerService
     private const long SC_MINIMIZE = 0xF020;
 
     private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+    private const int MDT_EFFECTIVE_DPI = 0;
 
-    private const int QUNS_BUSY = 2;
-    private const int QUNS_RUNNING_D3D_FULL_SCREEN = 3;
-    private const int QUNS_PRESENTATION_MODE = 4;
+    internal const int QUNS_NOT_PRESENT = 1;
+    internal const int QUNS_BUSY = 2;
+    internal const int QUNS_RUNNING_D3D_FULL_SCREEN = 3;
+    internal const int QUNS_PRESENTATION_MODE = 4;
+    internal const int QUNS_ACCEPTS_NOTIFICATIONS = 5;
+    internal const int QUNS_QUIET_TIME = 6;
+    internal const int QUNS_APP = 7;
 
     private const int FullscreenTolerancePx = 2;
 
@@ -223,18 +228,42 @@ public sealed class WindowLayerService
         IntPtr fgMonitor = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
         bool hasRect = GetWindowRect(fg, out RECT fgRect);
         bool coversSelfMonitor = hasRect && RectCoversMonitor(fgRect, selfMonitorInfo.rcMonitor);
+        bool isSameMonitor = fgMonitor == selfMonitor;
+        bool hasVisibleTaskbar = !RectsEqual(selfMonitorInfo.rcMonitor, selfMonitorInfo.rcWork);
+        long style = GetWindowLongPtrCompat(fg, GWL_STYLE).ToInt64();
+        bool hasCaption = (style & WS_CAPTION) == WS_CAPTION;
 
+        int notificationState = -1;
+        bool hasNotificationState = SHQueryUserNotificationState(out notificationState) == 0;
+
+        return EvaluateFullscreenState(
+            coversSelfMonitor,
+            isSameMonitor,
+            hasVisibleTaskbar,
+            hasCaption,
+            hasNotificationState,
+            notificationState);
+    }
+
+    public static bool EvaluateFullscreenState(
+        bool coversSelfMonitor,
+        bool isSameMonitor,
+        bool hasVisibleTaskbar,
+        bool hasCaption,
+        bool hasNotificationState,
+        int notificationState)
+    {
         // Never suppress the widget when a fullscreen app is on a different monitor.
-        if (fgMonitor != selfMonitor && !coversSelfMonitor)
+        if (!isSameMonitor && !coversSelfMonitor)
         {
             return false;
         }
 
-        int notificationState = -1;
-        bool hasNotificationState = SHQueryUserNotificationState(out notificationState) == 0;
-        if (hasNotificationState &&
-            fgMonitor == selfMonitor &&
-            (notificationState == QUNS_RUNNING_D3D_FULL_SCREEN || notificationState == QUNS_PRESENTATION_MODE))
+        bool isExplicitFullscreenOrPresentation =
+            hasNotificationState &&
+            notificationState is QUNS_RUNNING_D3D_FULL_SCREEN or QUNS_PRESENTATION_MODE;
+
+        if (isExplicitFullscreenOrPresentation && isSameMonitor)
         {
             return true;
         }
@@ -246,20 +275,20 @@ public sealed class WindowLayerService
 
         // If the monitor has a visible taskbar (rcWork != rcMonitor), covering rcMonitor means
         // the foreground window covers the taskbar as well -> genuine fullscreen.
-        if (!RectsEqual(selfMonitorInfo.rcMonitor, selfMonitorInfo.rcWork))
+        if (hasVisibleTaskbar)
         {
             return true;
         }
 
-        // Auto-hide taskbar edge case: distinguish fullscreen from a normal captioned maximized window.
-        long style = GetWindowLongPtrCompat(fg, GWL_STYLE).ToInt64();
-        bool hasCaption = (style & WS_CAPTION) == WS_CAPTION;
+        // Auto-hide taskbar edge case: borderless windows covering rcMonitor are fullscreen;
+        // normal desktop windows with WS_CAPTION only suppress when explicitly in D3D fullscreen
+        // or presentation mode (never for QUNS_ACCEPTS_NOTIFICATIONS / QUIET_TIME / APP).
         if (!hasCaption)
         {
             return true;
         }
 
-        return hasNotificationState && notificationState >= QUNS_BUSY;
+        return isExplicitFullscreenOrPresentation;
     }
 
     public static bool TryGetCursorPhysicalPosition(out System.Drawing.Point point)
@@ -272,6 +301,83 @@ public sealed class WindowLayerService
 
         point = default;
         return false;
+    }
+
+    public static bool TryGetWindowPhysicalRect(IntPtr hwnd, out System.Drawing.Rectangle rect)
+    {
+        if (hwnd != IntPtr.Zero && GetWindowRect(hwnd, out RECT raw))
+        {
+            rect = System.Drawing.Rectangle.FromLTRB(raw.Left, raw.Top, raw.Right, raw.Bottom);
+            return true;
+        }
+
+        rect = default;
+        return false;
+    }
+
+    public static void SetWindowPhysicalTopLeft(IntPtr hwnd, int x, int y)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        SetWindowPos(
+            hwnd,
+            IntPtr.Zero,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    public static double GetDpiScaleForWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return 1.0;
+        }
+
+        IntPtr monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        return GetDpiScaleForMonitor(monitor);
+    }
+
+    public static double GetDpiScaleForPoint(int physicalX, int physicalY)
+    {
+        IntPtr monitor = MonitorFromPoint(new POINT { X = physicalX, Y = physicalY }, MONITOR_DEFAULTTONEAREST);
+        return GetDpiScaleForMonitor(monitor);
+    }
+
+    public static double GetDpiScaleForScreen(System.Windows.Forms.Screen screen)
+    {
+        ArgumentNullException.ThrowIfNull(screen);
+        int centerX = screen.Bounds.Left + screen.Bounds.Width / 2;
+        int centerY = screen.Bounds.Top + screen.Bounds.Height / 2;
+        return GetDpiScaleForPoint(centerX, centerY);
+    }
+
+    public static double GetDpiScaleForMonitor(IntPtr hMonitor)
+    {
+        if (hMonitor == IntPtr.Zero)
+        {
+            return 1.0;
+        }
+
+        try
+        {
+            int hr = GetDpiForMonitor(hMonitor, MDT_EFFECTIVE_DPI, out uint dpiX, out _);
+            if (hr == 0 && dpiX >= 48 && dpiX <= 960)
+            {
+                return dpiX / 96.0;
+            }
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            // Fall back to 96 DPI (1.0x) on older Windows builds lacking shcore.dll.
+        }
+
+        return 1.0;
     }
 
     private static bool RectCoversMonitor(RECT windowRect, RECT monitorRect)
@@ -392,9 +498,15 @@ public sealed class WindowLayerService
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr hMonitor, int dpiType, out uint dpiX, out uint dpiY);
 
     [DllImport("shell32.dll")]
     private static extern int SHQueryUserNotificationState(out int pquns);

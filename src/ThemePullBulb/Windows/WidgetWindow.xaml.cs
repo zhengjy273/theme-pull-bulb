@@ -31,7 +31,8 @@ public partial class WidgetWindow : Window
         LeftPending,
         PullingRope,
         RightPending,
-        MovingWindow
+        MovingByLeft,
+        MovingByRight
     }
 
     private readonly RopePhysicsEngine _physics = new();
@@ -51,26 +52,26 @@ public partial class WidgetWindow : Window
     private bool _isPhysicsActive;
     private bool _isFullscreenHidden;
 
-    private double _anchorX;
-    private double _anchorY;
+    private double _anchorPhysicalX;
+    private double _anchorPhysicalY;
     private bool _hasPlacedWindow;
     private bool _hasReceivedConfig;
 
-    // Pointer interaction state
+    // Pointer interaction state (tracked in continuous physical pixels to stay jump-free across mixed-DPI monitors)
     private PointerMode _pointerMode = PointerMode.None;
-    private WpfPoint _pressScreenDip;
-    private double _dragStartWindowLeft;
-    private double _dragStartWindowTop;
+    private DrawingPoint _pressCursorPhysical;
+    private double _pressDpiScale = 1.0;
+    private DrawingPoint _dragStartWindowPhysical;
 
-    // Top-dock snap animation state
+    // Top-dock snap animation state (in physical pixels)
     private bool _isSnapAnimating;
     private double _snapElapsed;
-    private double _snapStartLeft;
-    private double _snapStartTop;
-    private double _snapTargetLeft;
-    private double _snapTargetTop;
-    private double _snapTargetAnchorX;
-    private double _snapTargetAnchorY;
+    private double _snapStartPhysLeft;
+    private double _snapStartPhysTop;
+    private double _snapTargetPhysLeft;
+    private double _snapTargetPhysTop;
+    private double _snapTargetPhysAnchorX;
+    private double _snapTargetPhysAnchorY;
 
     public event Action? ThemeToggleRequested;
     public event Action? ExternalThemeChanged;
@@ -163,13 +164,18 @@ public partial class WidgetWindow : Window
     {
         CancelSnapAnimation();
 
-        var (_, primary) = GetScreenRectsInDip();
-        double defaultAnchorX = WindowBoundsHelper.CalculateDefaultAnchorX(primary);
-        double defaultAnchorY = primary.Top;
+        var (_, primary) = GetPhysicalMonitors();
+        double defaultRightMarginPx = 160.0 * primary.DpiScale;
+        double defaultMarginPx = 36.0 * primary.DpiScale;
+        double defaultPhysAnchorX = WindowBoundsHelper.ClampAnchorToScreen(
+            primary.PhysicalRect.Right - defaultRightMarginPx,
+            primary.PhysicalRect,
+            defaultMarginPx);
+        double defaultPhysAnchorY = primary.PhysicalRect.Top;
 
-        SetWindowAnchorPosition(defaultAnchorX, defaultAnchorY);
+        SetWindowPhysicalAnchorPosition(defaultPhysAnchorX, defaultPhysAnchorY, primary.DpiScale);
         _hasPlacedWindow = true;
-        PositionCommitted?.Invoke(_anchorX, _anchorY);
+        CommitCurrentAnchorPosition(primary.DpiScale);
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -280,7 +286,7 @@ public partial class WidgetWindow : Window
 
         if (!_config.LockPosition && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt))
         {
-            _pointerMode = PointerMode.MovingWindow;
+            _pointerMode = PointerMode.MovingByLeft;
         }
         else
         {
@@ -312,16 +318,16 @@ public partial class WidgetWindow : Window
             return;
         }
 
-        (WpfPoint screenDip, _) = GetCurrentCursorScreenPositions(e);
-        double dx = screenDip.X - _pressScreenDip.X;
-        double dy = screenDip.Y - _pressScreenDip.Y;
-        double distance = Math.Sqrt(dx * dx + dy * dy);
+        DrawingPoint currentPhysical = GetCurrentCursorPhysicalPosition(e);
+        int deltaPhysX = currentPhysical.X - _pressCursorPhysical.X;
+        int deltaPhysY = currentPhysical.Y - _pressCursorPhysical.Y;
+        double distanceDip = Math.Sqrt(deltaPhysX * deltaPhysX + deltaPhysY * deltaPhysY) / _pressDpiScale;
 
         switch (_pointerMode)
         {
             case PointerMode.LeftPending:
             {
-                if (distance > ClickDeadzoneDip)
+                if (distanceDip > ClickDeadzoneDip)
                 {
                     _pointerMode = PointerMode.PullingRope;
                     Vec2 localVec = ToAnchorLocalVec(e.GetPosition(BulbCanvas));
@@ -346,18 +352,19 @@ public partial class WidgetWindow : Window
 
             case PointerMode.RightPending:
             {
-                if (!_config.LockPosition && distance > RightDragDeadzoneDip)
+                if (!_config.LockPosition && distanceDip > RightDragDeadzoneDip)
                 {
-                    _pointerMode = PointerMode.MovingWindow;
-                    MoveWindowByScreenDelta(dx, dy);
+                    _pointerMode = PointerMode.MovingByRight;
+                    MoveWindowByPhysicalDelta(deltaPhysX, deltaPhysY);
                 }
 
                 break;
             }
 
-            case PointerMode.MovingWindow:
+            case PointerMode.MovingByLeft:
+            case PointerMode.MovingByRight:
             {
-                MoveWindowByScreenDelta(dx, dy);
+                MoveWindowByPhysicalDelta(deltaPhysX, deltaPhysY);
                 break;
             }
         }
@@ -367,7 +374,7 @@ public partial class WidgetWindow : Window
 
     private void OnCanvasMouseLeftButtonUp(object sender, WpfMouseButtonEventArgs e)
     {
-        if (_pointerMode is not (PointerMode.LeftPending or PointerMode.PullingRope or PointerMode.MovingWindow))
+        if (_pointerMode is not (PointerMode.LeftPending or PointerMode.PullingRope or PointerMode.MovingByLeft))
         {
             return;
         }
@@ -388,7 +395,7 @@ public partial class WidgetWindow : Window
                 EnsureRenderingLoop();
                 break;
 
-            case PointerMode.MovingWindow:
+            case PointerMode.MovingByLeft:
                 StartTopDockSnapAnimation();
                 break;
         }
@@ -398,30 +405,30 @@ public partial class WidgetWindow : Window
 
     private void OnCanvasMouseRightButtonUp(object sender, WpfMouseButtonEventArgs e)
     {
-        if (_pointerMode is not (PointerMode.RightPending or PointerMode.MovingWindow))
+        if (_pointerMode is not (PointerMode.RightPending or PointerMode.MovingByRight))
         {
             return;
         }
 
         PointerMode previousMode = _pointerMode;
-        (WpfPoint releaseDip, DrawingPoint releasePhysical) = GetCurrentCursorScreenPositions(e);
-        double dx = releaseDip.X - _pressScreenDip.X;
-        double dy = releaseDip.Y - _pressScreenDip.Y;
-        double distance = Math.Sqrt(dx * dx + dy * dy);
+        DrawingPoint releasePhysical = GetCurrentCursorPhysicalPosition(e);
+        int deltaPhysX = releasePhysical.X - _pressCursorPhysical.X;
+        int deltaPhysY = releasePhysical.Y - _pressCursorPhysical.Y;
+        double distanceDip = Math.Sqrt(deltaPhysX * deltaPhysX + deltaPhysY * deltaPhysY) / _pressDpiScale;
         _pointerMode = PointerMode.None;
         ReleaseCanvasMouseCapture();
 
         switch (previousMode)
         {
             case PointerMode.RightPending:
-                if (distance <= RightDragDeadzoneDip)
+                if (distanceDip <= RightDragDeadzoneDip)
                 {
                     ContextMenuRequested?.Invoke(releasePhysical);
                 }
 
                 break;
 
-            case PointerMode.MovingWindow:
+            case PointerMode.MovingByRight:
                 StartTopDockSnapAnimation();
                 break;
         }
@@ -445,7 +452,7 @@ public partial class WidgetWindow : Window
             _isPhysicsActive = true;
             EnsureRenderingLoop();
         }
-        else if (previousMode == PointerMode.MovingWindow)
+        else if (previousMode is PointerMode.MovingByLeft or PointerMode.MovingByRight)
         {
             StartTopDockSnapAnimation();
         }
@@ -453,43 +460,110 @@ public partial class WidgetWindow : Window
 
     private void CapturePointerStart(WpfMouseButtonEventArgs e)
     {
-        (_pressScreenDip, _) = GetCurrentCursorScreenPositions(e);
-        _dragStartWindowLeft = Left;
-        _dragStartWindowTop = Top;
+        _pressCursorPhysical = GetCurrentCursorPhysicalPosition(e);
+        _pressDpiScale = WindowLayerService.GetDpiScaleForPoint(_pressCursorPhysical.X, _pressCursorPhysical.Y);
+        if (_pressDpiScale <= 0.0 || !double.IsFinite(_pressDpiScale))
+        {
+            _pressDpiScale = 1.0;
+        }
+
+        if (_hwnd != IntPtr.Zero && WindowLayerService.TryGetWindowPhysicalRect(_hwnd, out System.Drawing.Rectangle winRect))
+        {
+            _dragStartWindowPhysical = new DrawingPoint(winRect.Left, winRect.Top);
+        }
+        else
+        {
+            Matrix toDevice = GetTransformToDevice();
+            WpfPoint dev = toDevice.Transform(new WpfPoint(Left, Top));
+            _dragStartWindowPhysical = new DrawingPoint((int)Math.Round(dev.X), (int)Math.Round(dev.Y));
+        }
     }
 
-    private void MoveWindowByScreenDelta(double dxDip, double dyDip)
+    private void MoveWindowByPhysicalDelta(int deltaPhysX, int deltaPhysY)
     {
-        Left = _dragStartWindowLeft + dxDip;
-        Top = _dragStartWindowTop + dyDip;
-        _anchorX = Left + Width / 2.0;
-        _anchorY = Top;
+        int newPhysLeft = _dragStartWindowPhysical.X + deltaPhysX;
+        int newPhysTop = _dragStartWindowPhysical.Y + deltaPhysY;
+
+        if (_hwnd != IntPtr.Zero)
+        {
+            WindowLayerService.SetWindowPhysicalTopLeft(_hwnd, newPhysLeft, newPhysTop);
+            if (WindowLayerService.TryGetWindowPhysicalRect(_hwnd, out System.Drawing.Rectangle rect))
+            {
+                _anchorPhysicalX = rect.Left + rect.Width / 2.0;
+                _anchorPhysicalY = rect.Top;
+            }
+            else
+            {
+                double dpi = WindowLayerService.GetDpiScaleForWindow(_hwnd);
+                _anchorPhysicalX = newPhysLeft + (Width * dpi) / 2.0;
+                _anchorPhysicalY = newPhysTop;
+            }
+        }
+        else
+        {
+            double dpi = _pressDpiScale;
+            Left = newPhysLeft / dpi;
+            Top = newPhysTop / dpi;
+            _anchorPhysicalX = newPhysLeft + (Width * dpi) / 2.0;
+            _anchorPhysicalY = newPhysTop;
+        }
+
         _hasPlacedWindow = true;
     }
 
     private void StartTopDockSnapAnimation()
     {
-        var (screens, primary) = GetScreenRectsInDip();
-        ScreenRect targetScreen = WindowBoundsHelper.FindTargetScreen(_anchorX, _anchorY, screens, primary);
+        var (monitors, primary) = GetPhysicalMonitors();
+        var physicalRects = new ScreenRect[monitors.Count];
+        for (int i = 0; i < monitors.Count; i++)
+        {
+            physicalRects[i] = monitors[i].PhysicalRect;
+        }
 
-        _snapTargetAnchorX = WindowBoundsHelper.ClampAnchorToScreen(_anchorX, targetScreen);
-        _snapTargetAnchorY = targetScreen.Top;
-        _snapTargetLeft = _snapTargetAnchorX - Width / 2.0;
-        _snapTargetTop = _snapTargetAnchorY;
+        double currentPhysWidth = GetCurrentWindowPhysicalWidth(primary.DpiScale);
+        if (_hwnd != IntPtr.Zero && WindowLayerService.TryGetWindowPhysicalRect(_hwnd, out System.Drawing.Rectangle winRect))
+        {
+            _snapStartPhysLeft = winRect.Left;
+            _snapStartPhysTop = winRect.Top;
+            currentPhysWidth = winRect.Width;
+            _anchorPhysicalX = winRect.Left + winRect.Width / 2.0;
+            _anchorPhysicalY = winRect.Top;
+        }
+        else
+        {
+            _snapStartPhysLeft = _anchorPhysicalX - currentPhysWidth / 2.0;
+            _snapStartPhysTop = _anchorPhysicalY;
+        }
 
-        _snapStartLeft = Left;
-        _snapStartTop = Top;
+        ScreenRect targetPhysicalRect = WindowBoundsHelper.FindTargetScreen(
+            _anchorPhysicalX,
+            _anchorPhysicalY,
+            physicalRects,
+            primary.PhysicalRect);
+
+        MonitorEntry targetMonitor = FindMonitorEntryByRect(monitors, targetPhysicalRect, primary);
+        double targetMarginPx = 36.0 * targetMonitor.DpiScale;
+
+        _snapTargetPhysAnchorX = WindowBoundsHelper.ClampAnchorToScreen(
+            _anchorPhysicalX,
+            targetMonitor.PhysicalRect,
+            targetMarginPx);
+        _snapTargetPhysAnchorY = targetMonitor.PhysicalRect.Top;
+
+        double targetPhysWidth = Width * targetMonitor.DpiScale;
+        _snapTargetPhysLeft = _snapTargetPhysAnchorX - targetPhysWidth / 2.0;
+        _snapTargetPhysTop = _snapTargetPhysAnchorY;
         _snapElapsed = 0.0;
 
         double distSq =
-            (_snapTargetLeft - _snapStartLeft) * (_snapTargetLeft - _snapStartLeft) +
-            (_snapTargetTop - _snapStartTop) * (_snapTargetTop - _snapStartTop);
+            (_snapTargetPhysLeft - _snapStartPhysLeft) * (_snapTargetPhysLeft - _snapStartPhysLeft) +
+            (_snapTargetPhysTop - _snapStartPhysTop) * (_snapTargetPhysTop - _snapStartPhysTop);
 
-        if (distSq < 0.25)
+        if (distSq < 1.0)
         {
-            SetWindowAnchorPosition(_snapTargetAnchorX, _snapTargetAnchorY);
+            SetWindowPhysicalAnchorPosition(_snapTargetPhysAnchorX, _snapTargetPhysAnchorY, targetMonitor.DpiScale);
             _isSnapAnimating = false;
-            PositionCommitted?.Invoke(_anchorX, _anchorY);
+            CommitCurrentAnchorPosition(primary.DpiScale);
             return;
         }
 
@@ -543,16 +617,32 @@ public partial class WidgetWindow : Window
             double inv = 1.0 - u;
             double eased = 1.0 - inv * inv * inv; // Cubic ease-out
 
-            Left = _snapStartLeft + (_snapTargetLeft - _snapStartLeft) * eased;
-            Top = _snapStartTop + (_snapTargetTop - _snapStartTop) * eased;
-            _anchorX = Left + Width / 2.0;
-            _anchorY = Top;
+            double curPhysLeft = _snapStartPhysLeft + (_snapTargetPhysLeft - _snapStartPhysLeft) * eased;
+            double curPhysTop = _snapStartPhysTop + (_snapTargetPhysTop - _snapStartPhysTop) * eased;
+
+            if (_hwnd != IntPtr.Zero)
+            {
+                WindowLayerService.SetWindowPhysicalTopLeft(
+                    _hwnd,
+                    (int)Math.Round(curPhysLeft),
+                    (int)Math.Round(curPhysTop));
+            }
+            else
+            {
+                double dpi = GetPrimaryDpiScale();
+                Left = curPhysLeft / dpi;
+                Top = curPhysTop / dpi;
+            }
 
             if (u >= 1.0)
             {
                 _isSnapAnimating = false;
-                SetWindowAnchorPosition(_snapTargetAnchorX, _snapTargetAnchorY);
-                PositionCommitted?.Invoke(_anchorX, _anchorY);
+                var (_, primary) = GetPhysicalMonitors();
+                double targetDpi = WindowLayerService.GetDpiScaleForPoint(
+                    (int)Math.Round(_snapTargetPhysAnchorX),
+                    (int)Math.Round(_snapTargetPhysAnchorY));
+                SetWindowPhysicalAnchorPosition(_snapTargetPhysAnchorX, _snapTargetPhysAnchorY, targetDpi);
+                CommitCurrentAnchorPosition(primary.DpiScale);
             }
         }
 
@@ -633,33 +723,90 @@ public partial class WidgetWindow : Window
 
     private void ApplyInitialOrValidatedPosition()
     {
-        var (screens, primary) = GetScreenRectsInDip();
-        double targetAnchorX;
-        double targetAnchorY;
+        var (monitors, primary) = GetPhysicalMonitors();
+        var (dipScreens, _) = GetScreenRectsInDip(monitors, primary);
+
+        double targetPhysAnchorX;
+        double targetPhysAnchorY;
+        double targetDpiScale;
 
         if (_config.HasSavedPosition &&
-            WindowBoundsHelper.IsPointInsideAnyScreen(_config.AnchorX, _config.AnchorY, screens))
+            WindowBoundsHelper.IsPointInsideAnyScreen(_config.AnchorX, _config.AnchorY, dipScreens))
         {
-            ScreenRect screen = WindowBoundsHelper.FindTargetScreen(_config.AnchorX, _config.AnchorY, screens, primary);
-            targetAnchorX = WindowBoundsHelper.ClampAnchorToScreen(_config.AnchorX, screen);
-            targetAnchorY = screen.Top;
+            double savedPhysX = _config.AnchorX * primary.DpiScale;
+            double savedPhysY = _config.AnchorY * primary.DpiScale;
+
+            var physicalRects = new ScreenRect[monitors.Count];
+            for (int i = 0; i < monitors.Count; i++)
+            {
+                physicalRects[i] = monitors[i].PhysicalRect;
+            }
+
+            ScreenRect targetRect = WindowBoundsHelper.FindTargetScreen(
+                savedPhysX,
+                savedPhysY,
+                physicalRects,
+                primary.PhysicalRect);
+            MonitorEntry targetMonitor = FindMonitorEntryByRect(monitors, targetRect, primary);
+
+            targetDpiScale = targetMonitor.DpiScale;
+            targetPhysAnchorX = WindowBoundsHelper.ClampAnchorToScreen(
+                savedPhysX,
+                targetMonitor.PhysicalRect,
+                36.0 * targetDpiScale);
+            targetPhysAnchorY = targetMonitor.PhysicalRect.Top;
         }
         else
         {
-            targetAnchorX = WindowBoundsHelper.CalculateDefaultAnchorX(primary);
-            targetAnchorY = primary.Top;
+            targetDpiScale = primary.DpiScale;
+            targetPhysAnchorX = WindowBoundsHelper.ClampAnchorToScreen(
+                primary.PhysicalRect.Right - 160.0 * targetDpiScale,
+                primary.PhysicalRect,
+                36.0 * targetDpiScale);
+            targetPhysAnchorY = primary.PhysicalRect.Top;
         }
 
-        SetWindowAnchorPosition(targetAnchorX, targetAnchorY);
+        SetWindowPhysicalAnchorPosition(targetPhysAnchorX, targetPhysAnchorY, targetDpiScale);
         _hasPlacedWindow = true;
     }
 
-    private void SetWindowAnchorPosition(double anchorX, double anchorY)
+    private void SetWindowPhysicalAnchorPosition(double anchorPhysX, double anchorPhysY, double targetDpiScale)
     {
-        _anchorX = anchorX;
-        _anchorY = anchorY;
-        Left = anchorX - Width / 2.0;
-        Top = anchorY;
+        _anchorPhysicalX = anchorPhysX;
+        _anchorPhysicalY = anchorPhysY;
+
+        double effectiveDpi = targetDpiScale > 0.0 && double.IsFinite(targetDpiScale) ? targetDpiScale : 1.0;
+        double windowPhysWidth = Width * effectiveDpi;
+        if (_hwnd != IntPtr.Zero &&
+            WindowLayerService.TryGetWindowPhysicalRect(_hwnd, out System.Drawing.Rectangle existingRect) &&
+            existingRect.Width > 0)
+        {
+            // Keep accurate width if already on the target DPI, otherwise compute with target monitor DPI.
+            double currentWindowDpi = WindowLayerService.GetDpiScaleForWindow(_hwnd);
+            windowPhysWidth = Math.Abs(currentWindowDpi - effectiveDpi) < 0.01
+                ? existingRect.Width
+                : Width * effectiveDpi;
+        }
+
+        int physLeft = (int)Math.Round(anchorPhysX - windowPhysWidth / 2.0);
+        int physTop = (int)Math.Round(anchorPhysY);
+
+        if (_hwnd != IntPtr.Zero)
+        {
+            WindowLayerService.SetWindowPhysicalTopLeft(_hwnd, physLeft, physTop);
+        }
+        else
+        {
+            double primaryDpi = GetPrimaryDpiScale();
+            Left = physLeft / primaryDpi;
+            Top = physTop / primaryDpi;
+        }
+    }
+
+    private void CommitCurrentAnchorPosition(double primaryDpiScale)
+    {
+        double dpi = primaryDpiScale > 0.0 && double.IsFinite(primaryDpiScale) ? primaryDpiScale : 1.0;
+        PositionCommitted?.Invoke(_anchorPhysicalX / dpi, _anchorPhysicalY / dpi);
     }
 
     private void UpdateWindowDimensions(bool preserveAnchor)
@@ -682,8 +829,10 @@ public partial class WidgetWindow : Window
 
         if (preserveAnchor)
         {
-            Left = _anchorX - Width / 2.0;
-            Top = _anchorY;
+            double dpi = _hwnd != IntPtr.Zero
+                ? WindowLayerService.GetDpiScaleForWindow(_hwnd)
+                : GetPrimaryDpiScale();
+            SetWindowPhysicalAnchorPosition(_anchorPhysicalX, _anchorPhysicalY, dpi);
         }
     }
 
@@ -707,76 +856,127 @@ public partial class WidgetWindow : Window
         }
     }
 
-    private (WpfPoint DipPoint, DrawingPoint PhysicalPoint) GetCurrentCursorScreenPositions(WpfMouseEventArgs fallbackArgs)
+    private DrawingPoint GetCurrentCursorPhysicalPosition(WpfMouseEventArgs fallbackArgs)
     {
         if (WindowLayerService.TryGetCursorPhysicalPosition(out DrawingPoint physical))
         {
-            Matrix fromDevice = GetTransformFromDevice();
-            WpfPoint dip = fromDevice.Transform(new WpfPoint(physical.X, physical.Y));
-            return (dip, physical);
+            return physical;
         }
 
         WpfPoint localPos = fallbackArgs.GetPosition(this);
         WpfPoint fallbackDip = new(Left + localPos.X, Top + localPos.Y);
         Matrix toDevice = GetTransformToDevice();
         WpfPoint dev = toDevice.Transform(fallbackDip);
-        return (fallbackDip, new DrawingPoint((int)Math.Round(dev.X), (int)Math.Round(dev.Y)));
+        return new DrawingPoint((int)Math.Round(dev.X), (int)Math.Round(dev.Y));
     }
 
-    private (IReadOnlyList<ScreenRect> Screens, ScreenRect Primary) GetScreenRectsInDip()
-    {
-        Matrix fromDevice = GetTransformFromDevice();
-        WinFormsScreen[] allScreens = WinFormsScreen.AllScreens;
+    private readonly record struct MonitorEntry(ScreenRect PhysicalRect, double DpiScale, bool IsPrimary);
 
+    private (IReadOnlyList<MonitorEntry> Monitors, MonitorEntry Primary) GetPhysicalMonitors()
+    {
+        WinFormsScreen[] allScreens = WinFormsScreen.AllScreens;
         if (allScreens.Length == 0)
         {
-            var fallback = new ScreenRect(0.0, 0.0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+            double fallbackDpi = GetPrimaryDpiScale();
+            var fallback = new MonitorEntry(
+                new ScreenRect(
+                    0.0,
+                    0.0,
+                    SystemParameters.PrimaryScreenWidth * fallbackDpi,
+                    SystemParameters.PrimaryScreenHeight * fallbackDpi),
+                fallbackDpi,
+                IsPrimary: true);
             return (new[] { fallback }, fallback);
         }
 
-        var list = new List<ScreenRect>(allScreens.Length);
-        ScreenRect? primaryRect = null;
+        var list = new List<MonitorEntry>(allScreens.Length);
+        MonitorEntry? primaryEntry = null;
 
         for (int i = 0; i < allScreens.Length; i++)
         {
             WinFormsScreen screen = allScreens[i];
-            ScreenRect dipRect = ConvertPhysicalBoundsToDip(screen.Bounds, fromDevice);
-            list.Add(dipRect);
+            System.Drawing.Rectangle b = screen.Bounds;
+            double dpiScale = WindowLayerService.GetDpiScaleForScreen(screen);
+            var entry = new MonitorEntry(
+                new ScreenRect(b.Left, b.Top, b.Width, b.Height),
+                dpiScale,
+                screen.Primary);
+            list.Add(entry);
 
             if (screen.Primary)
             {
-                primaryRect = dipRect;
+                primaryEntry = entry;
             }
         }
 
-        return (list, primaryRect ?? list[0]);
+        return (list, primaryEntry ?? list[0]);
     }
 
-    private static ScreenRect ConvertPhysicalBoundsToDip(System.Drawing.Rectangle bounds, Matrix fromDevice)
+    private static (IReadOnlyList<ScreenRect> Screens, ScreenRect Primary) GetScreenRectsInDip(
+        IReadOnlyList<MonitorEntry> monitors,
+        MonitorEntry primary)
     {
-        WpfPoint topLeft = fromDevice.Transform(new WpfPoint(bounds.Left, bounds.Top));
-        WpfPoint bottomRight = fromDevice.Transform(new WpfPoint(bounds.Right, bounds.Bottom));
-        return new ScreenRect(
-            topLeft.X,
-            topLeft.Y,
-            Math.Max(0.0, bottomRight.X - topLeft.X),
-            Math.Max(0.0, bottomRight.Y - topLeft.Y));
-    }
+        // Normalize virtual desktop coordinates into a contiguous DIP space anchored by primary DPI
+        // so adjacent mixed-DPI monitors never overlap or leave gaps during hit/bounds checks.
+        double normDpi = primary.DpiScale > 0.0 && double.IsFinite(primary.DpiScale) ? primary.DpiScale : 1.0;
+        var list = new List<ScreenRect>(monitors.Count);
+        ScreenRect primaryDip = ScaleRect(primary.PhysicalRect, 1.0 / normDpi);
 
-    private Matrix GetTransformFromDevice()
-    {
-        PresentationSource? source = PresentationSource.FromVisual(this);
-        if (source?.CompositionTarget is not null)
+        for (int i = 0; i < monitors.Count; i++)
         {
-            return source.CompositionTarget.TransformFromDevice;
+            list.Add(ScaleRect(monitors[i].PhysicalRect, 1.0 / normDpi));
+        }
+
+        return (list, primaryDip);
+    }
+
+    private static ScreenRect ScaleRect(ScreenRect rect, double factor)
+    {
+        return new ScreenRect(
+            rect.Left * factor,
+            rect.Top * factor,
+            rect.Width * factor,
+            rect.Height * factor);
+    }
+
+    private static MonitorEntry FindMonitorEntryByRect(
+        IReadOnlyList<MonitorEntry> monitors,
+        ScreenRect physicalRect,
+        MonitorEntry fallback)
+    {
+        for (int i = 0; i < monitors.Count; i++)
+        {
+            if (monitors[i].PhysicalRect == physicalRect)
+            {
+                return monitors[i];
+            }
+        }
+
+        return fallback;
+    }
+
+    private double GetCurrentWindowPhysicalWidth(double fallbackDpi)
+    {
+        if (_hwnd != IntPtr.Zero &&
+            WindowLayerService.TryGetWindowPhysicalRect(_hwnd, out System.Drawing.Rectangle rect) &&
+            rect.Width > 0)
+        {
+            return rect.Width;
+        }
+
+        return Width * fallbackDpi;
+    }
+
+    private double GetPrimaryDpiScale()
+    {
+        WinFormsScreen? primary = WinFormsScreen.PrimaryScreen;
+        if (primary is not null)
+        {
+            return WindowLayerService.GetDpiScaleForScreen(primary);
         }
 
         DpiScale dpi = VisualTreeHelper.GetDpi(this);
-        double scaleX = dpi.DpiScaleX > 0.0 ? 1.0 / dpi.DpiScaleX : 1.0;
-        double scaleY = dpi.DpiScaleY > 0.0 ? 1.0 / dpi.DpiScaleY : 1.0;
-        var matrix = Matrix.Identity;
-        matrix.Scale(scaleX, scaleY);
-        return matrix;
+        return dpi.DpiScaleX > 0.0 ? dpi.DpiScaleX : 1.0;
     }
 
     private Matrix GetTransformToDevice()

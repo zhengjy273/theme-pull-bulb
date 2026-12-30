@@ -762,7 +762,7 @@ public sealed class PullBulbCanvas : FrameworkElement
                     return parsed;
                 }
             }
-            catch
+            catch (Exception ex) when (ex is FormatException or NotSupportedException)
             {
                 // Fall back to default adaptive color if parsing fails.
             }
