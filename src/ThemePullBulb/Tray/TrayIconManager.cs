@@ -36,6 +36,7 @@ public sealed class TrayIconManager : IDisposable
 
     private readonly DrawingIcon _litIcon;
     private readonly DrawingIcon _unlitIcon;
+    private readonly DrawingFont _menuFont;
     private readonly DrawingFont _boldMenuFont;
 
     private bool _isUpdatingState;
@@ -56,13 +57,15 @@ public sealed class TrayIconManager : IDisposable
         _unlitIcon = CreateBulbIcon(isLit: false);
         _menuHostWindow = new HiddenMenuHostWindow();
 
+        _menuFont = new DrawingFont("Segoe UI", 9.5f, DrawingFontStyle.Regular);
+        _boldMenuFont = new DrawingFont(_menuFont, DrawingFontStyle.Bold);
+
         _contextMenu = new WinForms.ContextMenuStrip
         {
             ShowImageMargin = true,
             ShowCheckMargin = false,
-            Font = new DrawingFont("Segoe UI", 9.5f, DrawingFontStyle.Regular)
+            Font = _menuFont
         };
-        _boldMenuFont = new DrawingFont(_contextMenu.Font, DrawingFontStyle.Bold);
 
         _toggleThemeItem = new WinForms.ToolStripMenuItem("切换到暗色模式")
         {
@@ -107,7 +110,7 @@ public sealed class TrayIconManager : IDisposable
         _contextMenu.Items.Add(_openSettingsItem);
         _contextMenu.Items.Add(_exitItem);
 
-        int clickDelayMs = Math.Clamp(WinForms.SystemInformation.DoubleClickTime / 2, 180, 280);
+        int clickDelayMs = Math.Clamp(WinForms.SystemInformation.DoubleClickTime, 250, 420);
         _singleClickTimer = new WinForms.Timer
         {
             Interval = clickDelayMs
@@ -221,6 +224,7 @@ public sealed class TrayIconManager : IDisposable
 
         _contextMenu.Dispose();
         _boldMenuFont.Dispose();
+        _menuFont.Dispose();
         _menuHostWindow.Dispose();
         _litIcon.Dispose();
         _unlitIcon.Dispose();

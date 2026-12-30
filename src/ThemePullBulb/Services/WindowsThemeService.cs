@@ -15,6 +15,14 @@ public static class ThemeStateMapper
     public static ThemeMode ResolveEffectiveMode(ThemeMode appsMode, ThemeMode systemMode, ThemeTargetScope scope)
         => scope == ThemeTargetScope.SystemOnly ? systemMode : appsMode;
 
+    public static ThemeMode ResolveEffectiveMode(ThemeMode? appsMode, ThemeMode? systemMode, ThemeTargetScope scope)
+        => scope switch
+        {
+            ThemeTargetScope.SystemOnly => systemMode ?? ThemeMode.Light,
+            ThemeTargetScope.AppsOnly => appsMode ?? ThemeMode.Light,
+            _ => appsMode ?? systemMode ?? ThemeMode.Light
+        };
+
     public static ThemeMode Toggle(ThemeMode current)
         => current == ThemeMode.Light ? ThemeMode.Dark : ThemeMode.Light;
 }
@@ -32,8 +40,8 @@ public sealed class WindowsThemeService
     public ThemeMode GetCurrentTheme(ThemeTargetScope scope)
     {
         using var key = Registry.CurrentUser.OpenSubKey(PersonalizeRegistryPath, writable: false);
-        var appsMode = ReadThemeValue(key, AppsUseLightThemeValue);
-        var systemMode = ReadThemeValue(key, SystemUsesLightThemeValue);
+        var appsMode = TryReadThemeValue(key, AppsUseLightThemeValue);
+        var systemMode = TryReadThemeValue(key, SystemUsesLightThemeValue);
         return ThemeStateMapper.ResolveEffectiveMode(appsMode, systemMode, scope);
     }
 
@@ -80,10 +88,15 @@ public sealed class WindowsThemeService
             out _);
     }
 
-    private static ThemeMode ReadThemeValue(RegistryKey? key, string valueName)
+    private static ThemeMode? TryReadThemeValue(RegistryKey? key, string valueName)
     {
         var raw = key?.GetValue(valueName);
-        return raw is int intVal && intVal == 0 ? ThemeMode.Dark : ThemeMode.Light;
+        if (raw is not int intVal)
+        {
+            return null;
+        }
+
+        return intVal == 0 ? ThemeMode.Dark : ThemeMode.Light;
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

@@ -332,6 +332,23 @@ public sealed class WindowLayerService
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
+    public static void SetWindowPhysicalBounds(IntPtr hwnd, int x, int y, int width, int height)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        SetWindowPos(
+            hwnd,
+            IntPtr.Zero,
+            x,
+            y,
+            Math.Max(1, width),
+            Math.Max(1, height),
+            SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
     public static double GetDpiScaleForWindow(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero)

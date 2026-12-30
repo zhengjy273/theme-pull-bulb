@@ -37,6 +37,23 @@ public class ThemeStateMappingTests
     }
 
     [Theory]
+    [InlineData(null, ThemeMode.Dark, ThemeTargetScope.Both, ThemeMode.Dark)]
+    [InlineData(null, ThemeMode.Light, ThemeTargetScope.Both, ThemeMode.Light)]
+    [InlineData(null, null, ThemeTargetScope.Both, ThemeMode.Light)]
+    [InlineData(ThemeMode.Dark, ThemeMode.Light, ThemeTargetScope.Both, ThemeMode.Dark)]
+    [InlineData(null, ThemeMode.Dark, ThemeTargetScope.AppsOnly, ThemeMode.Light)]
+    [InlineData(ThemeMode.Dark, null, ThemeTargetScope.SystemOnly, ThemeMode.Light)]
+    public void ResolveEffectiveMode_HandlesMissingRegistryValuesWithSpecFallback(
+        ThemeMode? appsMode,
+        ThemeMode? systemMode,
+        ThemeTargetScope scope,
+        ThemeMode expectedMode)
+    {
+        var actual = ThemeStateMapper.ResolveEffectiveMode(appsMode, systemMode, scope);
+        Assert.Equal(expectedMode, actual);
+    }
+
+    [Theory]
     [InlineData(ThemeMode.Light, ThemeMode.Dark)]
     [InlineData(ThemeMode.Dark, ThemeMode.Light)]
     public void Toggle_InvertsThemeMode(ThemeMode current, ThemeMode expected)

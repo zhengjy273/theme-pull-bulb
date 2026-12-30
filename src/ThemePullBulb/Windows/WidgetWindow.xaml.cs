@@ -766,26 +766,45 @@ public partial class WidgetWindow : Window
             targetPhysAnchorY = primary.PhysicalRect.Top;
         }
 
-        SetWindowPhysicalAnchorPosition(targetPhysAnchorX, targetPhysAnchorY, targetDpiScale);
+        SetWindowPhysicalAnchorPosition(
+            targetPhysAnchorX,
+            targetPhysAnchorY,
+            targetDpiScale,
+            overrideLogicalWidth: Width);
         _hasPlacedWindow = true;
     }
 
-    private void SetWindowPhysicalAnchorPosition(double anchorPhysX, double anchorPhysY, double targetDpiScale)
+    private void SetWindowPhysicalAnchorPosition(
+        double anchorPhysX,
+        double anchorPhysY,
+        double targetDpiScale,
+        double? overrideLogicalWidth = null,
+        double? overrideLogicalHeight = null)
     {
         _anchorPhysicalX = anchorPhysX;
         _anchorPhysicalY = anchorPhysY;
 
         double effectiveDpi = targetDpiScale > 0.0 && double.IsFinite(targetDpiScale) ? targetDpiScale : 1.0;
-        double windowPhysWidth = Width * effectiveDpi;
-        if (_hwnd != IntPtr.Zero &&
-            WindowLayerService.TryGetWindowPhysicalRect(_hwnd, out System.Drawing.Rectangle existingRect) &&
-            existingRect.Width > 0)
+        double windowPhysWidth;
+        if (overrideLogicalWidth.HasValue &&
+            overrideLogicalWidth.Value > 0.0 &&
+            double.IsFinite(overrideLogicalWidth.Value))
         {
-            // Keep accurate width if already on the target DPI, otherwise compute with target monitor DPI.
-            double currentWindowDpi = WindowLayerService.GetDpiScaleForWindow(_hwnd);
-            windowPhysWidth = Math.Abs(currentWindowDpi - effectiveDpi) < 0.01
-                ? existingRect.Width
-                : Width * effectiveDpi;
+            windowPhysWidth = overrideLogicalWidth.Value * effectiveDpi;
+        }
+        else
+        {
+            windowPhysWidth = Width * effectiveDpi;
+            if (_hwnd != IntPtr.Zero &&
+                WindowLayerService.TryGetWindowPhysicalRect(_hwnd, out System.Drawing.Rectangle existingRect) &&
+                existingRect.Width > 0)
+            {
+                // Keep accurate width if already on the target DPI, otherwise compute with target monitor DPI.
+                double currentWindowDpi = WindowLayerService.GetDpiScaleForWindow(_hwnd);
+                windowPhysWidth = Math.Abs(currentWindowDpi - effectiveDpi) < 0.01
+                    ? existingRect.Width
+                    : Width * effectiveDpi;
+            }
         }
 
         int physLeft = (int)Math.Round(anchorPhysX - windowPhysWidth / 2.0);
@@ -793,7 +812,21 @@ public partial class WidgetWindow : Window
 
         if (_hwnd != IntPtr.Zero)
         {
-            WindowLayerService.SetWindowPhysicalTopLeft(_hwnd, physLeft, physTop);
+            if (overrideLogicalWidth.HasValue &&
+                overrideLogicalHeight.HasValue &&
+                overrideLogicalWidth.Value > 0.0 &&
+                overrideLogicalHeight.Value > 0.0 &&
+                double.IsFinite(overrideLogicalWidth.Value) &&
+                double.IsFinite(overrideLogicalHeight.Value))
+            {
+                int physWidth = (int)Math.Round(overrideLogicalWidth.Value * effectiveDpi);
+                int physHeight = (int)Math.Round(overrideLogicalHeight.Value * effectiveDpi);
+                WindowLayerService.SetWindowPhysicalBounds(_hwnd, physLeft, physTop, physWidth, physHeight);
+            }
+            else
+            {
+                WindowLayerService.SetWindowPhysicalTopLeft(_hwnd, physLeft, physTop);
+            }
         }
         else
         {
@@ -832,7 +865,12 @@ public partial class WidgetWindow : Window
             double dpi = _hwnd != IntPtr.Zero
                 ? WindowLayerService.GetDpiScaleForWindow(_hwnd)
                 : GetPrimaryDpiScale();
-            SetWindowPhysicalAnchorPosition(_anchorPhysicalX, _anchorPhysicalY, dpi);
+            SetWindowPhysicalAnchorPosition(
+                _anchorPhysicalX,
+                _anchorPhysicalY,
+                dpi,
+                overrideLogicalWidth: newWidth,
+                overrideLogicalHeight: newHeight);
         }
     }
 
