@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using ThemePullBulb.Models;
 using WpfButton = System.Windows.Controls.Button;
@@ -38,6 +39,8 @@ public partial class SettingsWindow : Window
     {
         InitializeComponent();
 
+        TryApplyWindowIcon();
+
         _colorSwatchButtons = new[]
         {
             SwatchWarmGold,
@@ -48,6 +51,19 @@ public partial class SettingsWindow : Window
         };
 
         SourceInitialized += OnSourceInitialized;
+    }
+
+    private void TryApplyWindowIcon()
+    {
+        try
+        {
+            Icon = BitmapFrame.Create(
+                new Uri("pack://application:,,,/ThemePullBulb;component/Assets/app.ico", UriKind.Absolute));
+        }
+        catch
+        {
+            // Keep default window icon if embedded icon resource is unavailable.
+        }
     }
 
     public void SyncFromState(AppConfig config, ThemeMode currentTheme)

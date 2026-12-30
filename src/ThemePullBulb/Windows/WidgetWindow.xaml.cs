@@ -18,7 +18,7 @@ namespace ThemePullBulb.Windows;
 
 public partial class WidgetWindow : Window
 {
-    private const double ClickDeadzoneDip = 6.0;
+    private const double ClickDeadzoneDip = 8.0;
     private const double RightDragDeadzoneDip = 4.0;
     private const double MaxExtraStretchDip = 72.0;
     private const double SnapDurationSeconds = 0.22;
@@ -60,6 +60,7 @@ public partial class WidgetWindow : Window
     // Pointer interaction state (tracked in continuous physical pixels to stay jump-free across mixed-DPI monitors)
     private PointerMode _pointerMode = PointerMode.None;
     private DrawingPoint _pressCursorPhysical;
+    private Vec2 _pressLocalToAnchor;
     private double _pressDpiScale = 1.0;
     private DrawingPoint _dragStartWindowPhysical;
 
@@ -331,7 +332,8 @@ public partial class WidgetWindow : Window
                 {
                     _pointerMode = PointerMode.PullingRope;
                     Vec2 localVec = ToAnchorLocalVec(e.GetPosition(BulbCanvas));
-                    _physics.BeginPull(localVec);
+                    _physics.BeginPull(_pressLocalToAnchor);
+                    _physics.UpdatePull(localVec);
                     _isPhysicsActive = true;
                     PushCurrentVisualFrame();
                     EnsureRenderingLoop();
@@ -461,6 +463,7 @@ public partial class WidgetWindow : Window
     private void CapturePointerStart(WpfMouseButtonEventArgs e)
     {
         _pressCursorPhysical = GetCurrentCursorPhysicalPosition(e);
+        _pressLocalToAnchor = ToAnchorLocalVec(e.GetPosition(BulbCanvas));
         _pressDpiScale = WindowLayerService.GetDpiScaleForPoint(_pressCursorPhysical.X, _pressCursorPhysical.Y);
         if (_pressDpiScale <= 0.0 || !double.IsFinite(_pressDpiScale))
         {

@@ -9,6 +9,204 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>ThemePullBulb</AssemblyName>
     <RootNamespace>ThemePullBulb</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
+
+  <!--
+    If the workspace directory carries an inherited Low Mandatory Integrity Label (S:...(ML;...;LW)),
+    newly emitted .exe artifacts inherit LW and Windows forces them to launch at Low Integrity,
+    blocking HKCU theme registry writes and Shell_NotifyIcon registration.
+    Normalize only the freshly built/published executable itself to standard Medium Integrity (ME).
+  -->
+  <UsingTask
+    TaskName="EnsureMediumIntegrityLabel"
+    TaskFactory="RoslynCodeTaskFactory"
+    AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <ExecutablePath ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Runtime.InteropServices" />
+      <Code Type="Class" Language="cs"><![CDATA[
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Build.Framework;
+using Microsoft.Build.Utilities;
+
+public sealed class EnsureMediumIntegrityLabel : Task
+{
+    private const int SeFileObject = 1;
+    private const uint LabelSecurityInformation = 0x00000010;
+    private const uint SddlRevision1 = 1;
+
+    [Required]
+    public string ExecutablePath { get; set; } = string.Empty;
+
+    public override bool Execute()
+    {
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ||
+            string.IsNullOrWhiteSpace(ExecutablePath) ||
+            !File.Exists(ExecutablePath))
+        {
+            return true;
+        }
+
+        try
+        {
+            string currentLabel = GetLabelSddl(ExecutablePath);
+            if (string.IsNullOrEmpty(currentLabel) ||
+                currentLabel.IndexOf(";;;LW)", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                return true;
+            }
+
+            if (ConvertStringSecurityDescriptorToSecurityDescriptorW("S:(ML;;NW;;;ME)", SddlRevision1, out IntPtr sd, out _))
+            {
+                try
+                {
+                    if (GetSecurityDescriptorSacl(sd, out bool present, out IntPtr sacl, out _) && present)
+                    {
+                        uint err = SetNamedSecurityInfoW(
+                            ExecutablePath,
+                            SeFileObject,
+                            LabelSecurityInformation,
+                            IntPtr.Zero,
+                            IntPtr.Zero,
+                            IntPtr.Zero,
+                            sacl);
+                        if (err == 0)
+                        {
+                            Log.LogMessage(MessageImportance.Normal,
+                                "Normalized executable Mandatory Integrity Label from Low (LW) to Medium (ME): {0}",
+                                ExecutablePath);
+                        }
+                    }
+                }
+                finally
+                {
+                    LocalFree(sd);
+                }
+            }
+        }
+        catch
+        {
+            // Never fail build/publish if integrity metadata cannot be adjusted in a restricted environment.
+        }
+
+        return true;
+    }
+
+    private static string GetLabelSddl(string path)
+    {
+        uint err = GetNamedSecurityInfoW(
+            path,
+            SeFileObject,
+            LabelSecurityInformation,
+            out _,
+            out _,
+            out _,
+            out _,
+            out IntPtr sd);
+        if (err != 0 || sd == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (!ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                    sd,
+                    SddlRevision1,
+                    LabelSecurityInformation,
+                    out IntPtr sddlPtr,
+                    out _) || sddlPtr == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            try
+            {
+                return Marshal.PtrToStringUni(sddlPtr);
+            }
+            finally
+            {
+                LocalFree(sddlPtr);
+            }
+        }
+        finally
+        {
+            LocalFree(sd);
+        }
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint GetNamedSecurityInfoW(
+        string pObjectName,
+        int objectType,
+        uint securityInfo,
+        out IntPtr ppsidOwner,
+        out IntPtr ppsidGroup,
+        out IntPtr ppDacl,
+        out IntPtr ppSacl,
+        out IntPtr ppSecurityDescriptor);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint SetNamedSecurityInfoW(
+        string pObjectName,
+        int objectType,
+        uint securityInfo,
+        IntPtr psidOwner,
+        IntPtr psidGroup,
+        IntPtr pDacl,
+        IntPtr pSacl);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ConvertSecurityDescriptorToStringSecurityDescriptorW(
+        IntPtr securityDescriptor,
+        uint requestedStringSDRevision,
+        uint securityInformation,
+        out IntPtr stringSecurityDescriptor,
+        out uint stringSecurityDescriptorLen);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        string stringSecurityDescriptor,
+        uint stringSDRevision,
+        out IntPtr securityDescriptor,
+        out uint securityDescriptorSize);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetSecurityDescriptorSacl(
+        IntPtr pSecurityDescriptor,
+        [MarshalAs(UnmanagedType.Bool)] out bool lpbSaclPresent,
+        out IntPtr pSacl,
+        [MarshalAs(UnmanagedType.Bool)] out bool lpbSaclDefaulted);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr hMem);
+}
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="NormalizeBuiltExecutableIntegrity" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT'">
+    <EnsureMediumIntegrityLabel ExecutablePath="$(TargetDir)$(AssemblyName).exe" />
+  </Target>
+
+  <Target Name="NormalizePublishedExecutableIntegrity" AfterTargets="Publish" Condition="'$(OS)' == 'Windows_NT'">
+    <EnsureMediumIntegrityLabel ExecutablePath="$(PublishDir)$(AssemblyName).exe" />
+  </Target>
 
 </Project>

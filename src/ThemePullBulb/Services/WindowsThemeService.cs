@@ -36,6 +36,8 @@ public sealed class WindowsThemeService
     private static readonly IntPtr HwndBroadcast = new(0xffff);
     private const uint WmSettingChange = 0x001A;
     private const uint SmtoAbortIfHung = 0x0002;
+    private const uint SmtoNoTimeoutIfNotHung = 0x0008;
+    private const uint BroadcastTimeoutMs = 500;
 
     public ThemeMode GetCurrentTheme(ThemeTargetScope scope)
     {
@@ -55,11 +57,8 @@ public sealed class WindowsThemeService
 
     public void SetTheme(ThemeMode targetMode, ThemeTargetScope scope)
     {
-        using var key = Registry.CurrentUser.CreateSubKey(PersonalizeRegistryPath, writable: true);
-        if (key is null)
-        {
-            return;
-        }
+        using var key = Registry.CurrentUser.CreateSubKey(PersonalizeRegistryPath, writable: true)
+            ?? throw new InvalidOperationException($"无法打开注册表路径 HKCU\\{PersonalizeRegistryPath}。");
 
         int value = targetMode == ThemeMode.Light ? 1 : 0;
 
@@ -73,18 +72,35 @@ public sealed class WindowsThemeService
             key.SetValue(SystemUsesLightThemeValue, value, RegistryValueKind.DWord);
         }
 
-        BroadcastThemeChange();
+        key.Flush();
+        BroadcastThemeChangeAsync();
+    }
+
+    public void BroadcastThemeChangeAsync()
+    {
+        _ = Task.Run(BroadcastThemeChange);
     }
 
     public void BroadcastThemeChange()
     {
+        uint flags = SmtoAbortIfHung | SmtoNoTimeoutIfNotHung;
+
         SendMessageTimeoutW(
             HwndBroadcast,
             WmSettingChange,
             UIntPtr.Zero,
             "ImmersiveColorSet",
-            SmtoAbortIfHung,
-            1000,
+            flags,
+            BroadcastTimeoutMs,
+            out _);
+
+        SendMessageTimeoutW(
+            HwndBroadcast,
+            WmSettingChange,
+            UIntPtr.Zero,
+            "WindowsThemeElement",
+            flags,
+            BroadcastTimeoutMs,
             out _);
     }
 

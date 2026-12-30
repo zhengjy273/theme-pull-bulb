@@ -93,6 +93,19 @@ public partial class App : WpfApplication
         _trayIconManager.OpenSettingsRequested += OpenSettingsWindow;
         _trayIconManager.ExitRequested += ExitApplication;
         _trayIconManager.UpdateState(_config, _currentTheme, isLit);
+
+        if (ProcessIntegrityService.IsCurrentProcessLowIntegrity())
+        {
+            string guidance = ProcessIntegrityService.BuildLowIntegrityGuidance(Environment.ProcessPath);
+            Trace.TraceWarning(guidance);
+            Dispatcher.BeginInvoke(
+                () => System.Windows.MessageBox.Show(
+                    guidance,
+                    "Theme Pull Bulb — 权限级别提示",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning),
+                DispatcherPriority.ApplicationIdle);
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -153,12 +166,32 @@ public partial class App : WpfApplication
         }
         catch (Exception ex)
         {
+            Trace.TraceError($"ToggleThemeCore failed: {ex}");
             _currentTheme = ReadCurrentThemeSafe();
             SyncAllVisualStates();
-            _trayIconManager?.ShowBalloonTip(
-                "主题切换失败",
-                $"无法切换 Windows 主题：{ex.Message}",
-                WinForms.ToolTipIcon.Error);
+
+            bool isLowIntegrity = ProcessIntegrityService.IsCurrentProcessLowIntegrity();
+            string message = isLowIntegrity
+                ? ProcessIntegrityService.BuildLowIntegrityGuidance(Environment.ProcessPath)
+                : $"无法切换 Windows 主题：{ex.Message}";
+
+            bool trayAvailable = _trayIconManager?.IsIconRegistered == true;
+            if (trayAvailable)
+            {
+                _trayIconManager?.ShowBalloonTip(
+                    "主题切换失败",
+                    message,
+                    WinForms.ToolTipIcon.Error);
+            }
+
+            if (!trayAvailable || isLowIntegrity || ex is UnauthorizedAccessException)
+            {
+                System.Windows.MessageBox.Show(
+                    message,
+                    "Theme Pull Bulb — 主题切换失败",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
         }
     }
 

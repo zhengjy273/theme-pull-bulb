@@ -57,13 +57,103 @@ public class RopePhysicsEngineTests
         Assert.False(beforeThreshold.IsSettled);
         Assert.Equal(0, triggerCount);
 
-        // With progressive curve raw / (1 + raw / 72), rawStretch = 100 yields ~41.86 > 36.0.
-        engine.UpdatePull(new Vec2(0.0, 210.0));
+        // 1:1 tracking up to TriggerThreshold (36 DIP) triggers cleanly without forcing 72 DIP stretch.
+        engine.UpdatePull(new Vec2(0.0, 146.0));
 
         Assert.Equal(1, triggerCount);
         var afterThreshold = engine.Step(1.0 / 60.0);
         Assert.True(afterThreshold.BulbCenter.Y - engine.RestLength >= engine.TriggerThreshold);
         Assert.True(afterThreshold.PullRatio >= 1.0);
+    }
+
+    [Fact]
+    public void ManualPull_Short36DipPull_TriggersWhile35DipDoesNot()
+    {
+        var engine = new RopePhysicsEngine();
+        int triggerCount = 0;
+        engine.PullTriggered += () => triggerCount++;
+
+        engine.BeginPull(new Vec2(0.0, 110.0));
+        engine.UpdatePull(new Vec2(0.0, 145.0)); // 35 DIP downward
+        Assert.Equal(0, triggerCount);
+
+        engine.UpdatePull(new Vec2(0.0, 146.0)); // 36 DIP downward -> triggers cleanly
+        Assert.Equal(1, triggerCount);
+
+        // Pulling further to 40 DIP stays smoothly above threshold and below MaxExtraStretch
+        engine.UpdatePull(new Vec2(0.0, 150.0));
+        var state = engine.Step(1.0 / 60.0);
+        Assert.Equal(1, triggerCount);
+        Assert.True(state.BulbCenter.Y > engine.RestLength + engine.TriggerThreshold);
+        Assert.True(state.BulbCenter.Y < engine.RestLength + engine.MaxExtraStretch);
+    }
+
+    [Fact]
+    public void ManualPull_GrabbingMiddleOfRope_StretchesDownwardWithoutSnappingUpAndTriggers()
+    {
+        var engine = new RopePhysicsEngine();
+        engine.Configure(157.0, 36.0, 72.0);
+        int triggerCount = 0;
+        engine.PullTriggered += () => triggerCount++;
+
+        // User grabs mid-rope at Y = 75 (well above RestLength = 157).
+        engine.BeginPull(new Vec2(0.0, 75.0));
+        var grabState = engine.Step(0.0);
+        Assert.Equal(157.0, grabState.BulbCenter.Y, precision: 6);
+        Assert.Equal(0, triggerCount);
+
+        // Pulling down 20 DIP from grab point must stretch downward to 177, never snap upward.
+        engine.UpdatePull(new Vec2(0.0, 95.0));
+        var midPull = engine.Step(0.0);
+        Assert.True(midPull.BulbCenter.Y > 170.0, $"Expected downward stretch, got Y={midPull.BulbCenter.Y}");
+        Assert.Equal(0, triggerCount);
+
+        // Pulling down 38 DIP from grab point (75 -> 113) triggers cleanly.
+        engine.UpdatePull(new Vec2(0.0, 113.0));
+        var triggered = engine.Step(0.0);
+        Assert.Equal(1, triggerCount);
+        Assert.True(triggered.BulbCenter.Y >= 157.0 + 36.0);
+    }
+
+    [Fact]
+    public void ManualPull_GrabbingBelowBulbCenter_DoesNotJumpOrPrematurelyTrigger()
+    {
+        var engine = new RopePhysicsEngine();
+        engine.Configure(157.0, 36.0, 72.0);
+        int triggerCount = 0;
+        engine.PullTriggered += () => triggerCount++;
+
+        // User grabs lower part of the bulb (Y = 185 > RestLength = 157).
+        engine.BeginPull(new Vec2(4.0, 185.0));
+        var grabState = engine.Step(0.0);
+        Assert.Equal(157.0, grabState.BulbCenter.Y, precision: 6);
+        Assert.Equal(0.0, grabState.BulbCenter.X, precision: 6);
+        Assert.Equal(0, triggerCount);
+
+        // Must pull 36 DIP relative to grab point (185 -> 221) to trigger.
+        engine.UpdatePull(new Vec2(4.0, 221.0));
+        Assert.Equal(1, triggerCount);
+    }
+
+    [Fact]
+    public void TriggerAutoPull_WithCustomRopeLength157_TriggersOnceAndSettles()
+    {
+        var engine = new RopePhysicsEngine();
+        engine.Configure(157.0, 36.0, 72.0);
+        int triggerCount = 0;
+        engine.PullTriggered += () => triggerCount++;
+
+        engine.TriggerAutoPull();
+
+        RopeRenderState finalState = default;
+        for (int i = 0; i < 300; i++)
+        {
+            finalState = engine.Step(1.0 / 60.0);
+        }
+
+        Assert.Equal(1, triggerCount);
+        Assert.True(finalState.IsSettled);
+        Assert.Equal(new Vec2(0.0, 157.0), finalState.BulbCenter);
     }
 
     [Fact]

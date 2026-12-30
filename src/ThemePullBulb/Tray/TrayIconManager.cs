@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using ThemePullBulb.Models;
 using DrawingBitmap = System.Drawing.Bitmap;
@@ -42,6 +43,11 @@ public sealed class TrayIconManager : IDisposable
     private bool _isUpdatingState;
     private bool _disposed;
     private ThemeMode? _appliedMenuTheme;
+    private AppConfig? _lastConfig;
+    private ThemeMode _lastTheme = ThemeMode.Light;
+    private bool _lastIsBulbLit = true;
+
+    public bool IsIconRegistered { get; private set; }
 
     public event Action? ToggleThemeRequested;
     public event Action<bool>? AlwaysOnTopToggled;
@@ -56,6 +62,7 @@ public sealed class TrayIconManager : IDisposable
         _litIcon = CreateBulbIcon(isLit: true);
         _unlitIcon = CreateBulbIcon(isLit: false);
         _menuHostWindow = new HiddenMenuHostWindow();
+        _menuHostWindow.TaskbarCreated += OnTaskbarCreated;
 
         _menuFont = new DrawingFont("Segoe UI", 9.5f, DrawingFontStyle.Regular);
         _boldMenuFont = new DrawingFont(_menuFont, DrawingFontStyle.Bold);
@@ -127,6 +134,7 @@ public sealed class TrayIconManager : IDisposable
         _notifyIcon.MouseClick += OnNotifyIconMouseClick;
         _notifyIcon.MouseDoubleClick += OnNotifyIconMouseDoubleClick;
 
+        IsIconRegistered = VerifyTrayIconRegistration();
         ApplyMenuTheme(ThemeMode.Light);
     }
 
@@ -138,6 +146,10 @@ public sealed class TrayIconManager : IDisposable
         {
             return;
         }
+
+        _lastConfig = config.Clone();
+        _lastTheme = currentTheme;
+        _lastIsBulbLit = isBulbLit;
 
         _isUpdatingState = true;
         try
@@ -156,10 +168,33 @@ public sealed class TrayIconManager : IDisposable
             _runAtStartupItem.Checked = config.RunAtStartup;
 
             ApplyMenuTheme(currentTheme);
+            IsIconRegistered = VerifyTrayIconRegistration();
         }
         finally
         {
             _isUpdatingState = false;
+        }
+    }
+
+    public bool TryRecreateIcon()
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        try
+        {
+            _notifyIcon.Visible = false;
+            _notifyIcon.Icon = _lastIsBulbLit ? _litIcon : _unlitIcon;
+            _notifyIcon.Visible = true;
+            IsIconRegistered = VerifyTrayIconRegistration();
+            return IsIconRegistered;
+        }
+        catch
+        {
+            IsIconRegistered = false;
+            return false;
         }
     }
 
@@ -225,9 +260,77 @@ public sealed class TrayIconManager : IDisposable
         _contextMenu.Dispose();
         _boldMenuFont.Dispose();
         _menuFont.Dispose();
+        _menuHostWindow.TaskbarCreated -= OnTaskbarCreated;
         _menuHostWindow.Dispose();
         _litIcon.Dispose();
         _unlitIcon.Dispose();
+    }
+
+    private void OnTaskbarCreated()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = TryRecreateIcon();
+        if (_lastConfig is not null)
+        {
+            UpdateState(_lastConfig, _lastTheme, _lastIsBulbLit);
+        }
+    }
+
+    private bool VerifyTrayIconRegistration()
+    {
+        try
+        {
+            Type notifyType = _notifyIcon.GetType();
+            object? addedObj = notifyType
+                .GetField("_added", BindingFlags.NonPublic | BindingFlags.Instance)
+                ?.GetValue(_notifyIcon);
+            if (addedObj is false)
+            {
+                return false;
+            }
+
+            object? idObj = notifyType
+                .GetField("_id", BindingFlags.NonPublic | BindingFlags.Instance)
+                ?.GetValue(_notifyIcon);
+            var nativeWindow = notifyType
+                .GetField("_window", BindingFlags.NonPublic | BindingFlags.Instance)
+                ?.GetValue(_notifyIcon) as WinForms.NativeWindow;
+
+            IntPtr hwnd = nativeWindow?.Handle ?? IntPtr.Zero;
+            if (hwnd == IntPtr.Zero || idObj is null)
+            {
+                return addedObj is true;
+            }
+
+            uint uid = idObj switch
+            {
+                uint u => u,
+                int i => unchecked((uint)i),
+                _ => 0u
+            };
+
+            if (uid == 0u)
+            {
+                return addedObj is true;
+            }
+
+            var identifier = new NOTIFYICONIDENTIFIER
+            {
+                cbSize = (uint)Marshal.SizeOf<NOTIFYICONIDENTIFIER>(),
+                hWnd = hwnd,
+                uID = uid
+            };
+
+            return Shell_NotifyIconGetRect(ref identifier, out _) == 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private void OnNotifyIconMouseClick(object? sender, WinForms.MouseEventArgs e)
@@ -335,7 +438,7 @@ public sealed class TrayIconManager : IDisposable
 
             // Short top cord
             using (var cordPen = new DrawingPen(
-                isLit ? DrawingColor.FromArgb(230, 180, 128, 72) : DrawingColor.FromArgb(215, 130, 140, 154),
+                isLit ? DrawingColor.FromArgb(230, 180, 128, 72) : DrawingColor.FromArgb(240, 206, 216, 232),
                 2.0f))
             {
                 cordPen.StartCap = LineCap.Round;
@@ -347,14 +450,16 @@ public sealed class TrayIconManager : IDisposable
             var capRect = new DrawingRectangleF(12.2f, 4.8f, 7.6f, 5.2f);
             using (var capBrush = new LinearGradientBrush(
                 capRect,
-                isLit ? DrawingColor.FromArgb(255, 178, 186, 198) : DrawingColor.FromArgb(255, 120, 128, 140),
-                isLit ? DrawingColor.FromArgb(255, 104, 112, 126) : DrawingColor.FromArgb(255, 76, 84, 96),
+                isLit ? DrawingColor.FromArgb(255, 178, 186, 198) : DrawingColor.FromArgb(255, 214, 222, 234),
+                isLit ? DrawingColor.FromArgb(255, 104, 112, 126) : DrawingColor.FromArgb(255, 146, 158, 174),
                 LinearGradientMode.Horizontal))
             {
                 FillRoundedRect(g, capBrush, capRect, 2.0f);
             }
 
-            using (var threadPen = new DrawingPen(DrawingColor.FromArgb(150, 56, 62, 72), 1.0f))
+            using (var threadPen = new DrawingPen(
+                isLit ? DrawingColor.FromArgb(150, 56, 62, 72) : DrawingColor.FromArgb(190, 68, 76, 90),
+                1.0f))
             {
                 g.DrawLine(threadPen, 13.0f, 6.8f, 19.0f, 6.8f);
                 g.DrawLine(threadPen, 13.0f, 8.6f, 19.0f, 8.6f);
@@ -392,29 +497,34 @@ public sealed class TrayIconManager : IDisposable
             }
             else
             {
+                // High-contrast frosted glass body with crisp silver-white rim and filament
+                // so the unlit bulb stays unmistakably legible on dark taskbars & overflow menus.
                 using var bodyBrush = new LinearGradientBrush(
                     new DrawingRectangleF(7.0f, 9.5f, 18.0f, 20.5f),
-                    DrawingColor.FromArgb(235, 166, 176, 190),
-                    DrawingColor.FromArgb(240, 102, 112, 128),
+                    DrawingColor.FromArgb(235, 148, 162, 182),
+                    DrawingColor.FromArgb(245, 78, 90, 108),
                     LinearGradientMode.ForwardDiagonal);
                 g.FillPath(bodyBrush, bulbPath);
 
-                using var outlinePen = new DrawingPen(DrawingColor.FromArgb(235, 68, 76, 90), 1.4f);
+                using var outerShadowPen = new DrawingPen(DrawingColor.FromArgb(180, 32, 38, 48), 2.4f);
+                g.DrawPath(outerShadowPen, bulbPath);
+
+                using var outlinePen = new DrawingPen(DrawingColor.FromArgb(250, 230, 238, 248), 1.55f);
                 g.DrawPath(outlinePen, bulbPath);
 
-                // Dim filament
-                using var filamentPen = new DrawingPen(DrawingColor.FromArgb(185, 68, 76, 88), 1.2f)
+                // Crisp silver-white unlit filament silhouette
+                using var filamentPen = new DrawingPen(DrawingColor.FromArgb(240, 232, 240, 252), 1.35f)
                 {
                     StartCap = LineCap.Round,
                     EndCap = LineCap.Round
                 };
-                g.DrawLine(filamentPen, 14.4f, 10.8f, 14.2f, 17.2f);
-                g.DrawLine(filamentPen, 17.6f, 10.8f, 17.8f, 17.2f);
-                g.DrawArc(filamentPen, 13.8f, 15.8f, 4.4f, 4.0f, 0.0f, 180.0f);
+                g.DrawLine(filamentPen, 14.3f, 10.8f, 14.1f, 17.4f);
+                g.DrawLine(filamentPen, 17.7f, 10.8f, 17.9f, 17.4f);
+                g.DrawArc(filamentPen, 13.7f, 15.8f, 4.6f, 4.2f, 0.0f, 180.0f);
 
-                // Subtle glass reflection
-                using var specBrush = new DrawingSolidBrush(DrawingColor.FromArgb(115, 232, 240, 250));
-                g.FillEllipse(specBrush, 10.8f, 15.2f, 3.0f, 5.0f);
+                // Crisp upper-left glass reflection
+                using var specBrush = new DrawingSolidBrush(DrawingColor.FromArgb(175, 248, 252, 255));
+                g.FillEllipse(specBrush, 10.6f, 14.8f, 3.2f, 5.2f);
             }
         }
 
@@ -454,6 +564,24 @@ public sealed class TrayIconManager : IDisposable
         g.FillPath(brush, path);
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NOTIFYICONIDENTIFIER
+    {
+        public uint cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public Guid guidItem;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyIcon(IntPtr hIcon);
@@ -462,12 +590,22 @@ public sealed class TrayIconManager : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint RegisterWindowMessageW(string lpString);
+
+    [DllImport("shell32.dll")]
+    private static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER identifier, out RECT iconLocation);
+
     private sealed class HiddenMenuHostWindow : WinForms.NativeWindow, IDisposable
     {
         private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private readonly uint _taskbarCreatedMessage;
+
+        public event Action? TaskbarCreated;
 
         public HiddenMenuHostWindow()
         {
+            _taskbarCreatedMessage = RegisterWindowMessageW("TaskbarCreated");
             CreateHandle(new WinForms.CreateParams
             {
                 Caption = "ThemePullBulbTrayMenuHost",
@@ -477,6 +615,16 @@ public sealed class TrayIconManager : IDisposable
                 Width = 1,
                 Height = 1
             });
+        }
+
+        protected override void WndProc(ref WinForms.Message m)
+        {
+            if (_taskbarCreatedMessage != 0 && unchecked((uint)m.Msg) == _taskbarCreatedMessage)
+            {
+                TaskbarCreated?.Invoke();
+            }
+
+            base.WndProc(ref m);
         }
 
         public void Dispose()

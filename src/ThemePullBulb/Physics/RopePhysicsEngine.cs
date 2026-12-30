@@ -38,6 +38,7 @@ public sealed class RopePhysicsEngine
 
     private Vec2 _bulbPos;
     private Vec2 _velocity;
+    private Vec2 _grabOffset;
     private bool _isDragging;
     private bool _isSettled;
     private bool _triggeredInCurrentPull;
@@ -58,6 +59,7 @@ public sealed class RopePhysicsEngine
     {
         _bulbPos = new Vec2(0.0, RestLength);
         _velocity = new Vec2(0.0, 0.0);
+        _grabOffset = new Vec2(0.0, 0.0);
         _isSettled = true;
     }
 
@@ -89,6 +91,19 @@ public sealed class RopePhysicsEngine
         _triggeredInCurrentPull = false;
         _velocity = new Vec2(0.0, 0.0);
 
+        if (IsFinite(pointerLocalToAnchor))
+        {
+            // Preserve the grab offset relative to the current bulb position so grabbing
+            // any point on the rope or bulb stretches smoothly downward without snapping up.
+            _grabOffset = new Vec2(
+                _bulbPos.X - pointerLocalToAnchor.X,
+                _bulbPos.Y - pointerLocalToAnchor.Y);
+        }
+        else
+        {
+            _grabOffset = new Vec2(0.0, 0.0);
+        }
+
         UpdatePull(pointerLocalToAnchor);
     }
 
@@ -100,21 +115,36 @@ public sealed class RopePhysicsEngine
         }
 
         Vec2 prevPos = _bulbPos;
+        double effectiveX = pointerLocalToAnchor.X + _grabOffset.X;
+        double effectiveY = pointerLocalToAnchor.Y + _grabOffset.Y;
 
         double maxHorizontal = Math.Max(60.0, RestLength * 0.85);
-        double absX = Math.Abs(pointerLocalToAnchor.X);
-        double targetX = Math.Sign(pointerLocalToAnchor.X) * (absX / (1.0 + absX / maxHorizontal));
+        double absX = Math.Abs(effectiveX);
+        double targetX = Math.Sign(effectiveX) * (absX / (1.0 + absX / maxHorizontal));
 
         double minY = Math.Max(20.0, RestLength * 0.35);
         double targetY;
-        if (pointerLocalToAnchor.Y <= RestLength)
+        if (effectiveY <= RestLength)
         {
-            targetY = Math.Max(minY, pointerLocalToAnchor.Y);
+            targetY = Math.Max(minY, effectiveY);
         }
         else
         {
-            double rawStretch = pointerLocalToAnchor.Y - RestLength;
-            double dampedStretch = rawStretch / (1.0 + rawStretch / MaxExtraStretch);
+            // Responsive 1:1 tracking up to TriggerThreshold (~36 DIP), then smooth C1-continuous
+            // progressive resistance asymptotically approaching MaxExtraStretch.
+            double rawStretch = effectiveY - RestLength;
+            double dampedStretch;
+            if (rawStretch <= TriggerThreshold)
+            {
+                dampedStretch = rawStretch;
+            }
+            else
+            {
+                double extraHeadroom = Math.Max(1.0, MaxExtraStretch - TriggerThreshold);
+                double excess = rawStretch - TriggerThreshold;
+                dampedStretch = TriggerThreshold + extraHeadroom * (excess / (extraHeadroom + excess));
+            }
+
             targetY = RestLength + dampedStretch;
         }
 
