@@ -103,9 +103,20 @@ public sealed class SwitchSoundService : IDisposable
 
                 if (_player is null)
                 {
-                    _playerStream = new MemoryStream(_cachedWavBytes, writable: false);
-                    _player = new SoundPlayer(_playerStream);
-                    _player.Load();
+                    var stream = new MemoryStream(_cachedWavBytes, writable: false);
+                    var player = new SoundPlayer(stream);
+                    try
+                    {
+                        player.Load();
+                        _playerStream = stream;
+                        _player = player;
+                    }
+                    catch
+                    {
+                        player.Dispose();
+                        stream.Dispose();
+                        throw;
+                    }
                 }
 
                 _player.Play();
