@@ -1,0 +1,17 @@
+<Window x:Class="ThemePullBulb.Windows.WidgetWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:ThemePullBulb.Controls"
+        Title="Theme Pull Bulb"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="NoResize"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        Width="280"
+        Height="340">
+    <controls:PullBulbCanvas x:Name="BulbCanvas" />
+</Window>
